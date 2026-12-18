@@ -35,11 +35,11 @@ Das Script:
   Der Container-Start wird aktiv verifiziert (`pct create --start` meldet Spawn-Fehler
   nicht über den Exit-Code).
 - **Storage-Auto-Wahl:** Thin-Pools (`lvmthin`, `zfspool`, `btrfs`) zuerst – aber nur,
-  wenn `pvesm status` genug freien Platz für die Disk meldet. Ist ein Thin-Pool fast voll
-  (z. B. `local-lvm` mit < 4 GB frei), weicht der Installer mit deutlicher Warnung auf
-  einen Storage mit genug Platz aus (z. B. `local`). Mit `--storage NAME` überschreibbar.
-  So wird verhindert, dass ein fast voller Thin-Pool beim Schreiben die VMs des Hosts
-  mitreißt.
+  wenn `pvesm status` genug freien Platz für die Disk **plus 2 GB Puffer** meldet. Ist ein
+  Thin-Pool fast voll (z. B. `local-lvm` mit < 6 GB frei bei 4-GB-Disk), weicht der
+  Installer mit deutlicher Warnung auf einen Storage mit genug Platz aus (z. B. `local`).
+  Mit `--storage NAME` überschreibbar. So wird verhindert, dass ein fast voller Thin-Pool
+  beim Schreiben die VMs des Hosts mitreißt.
 - installiert **uv** aus dem offiziellen GitHub-Release (SHA-256-geprüft, Fallback
   `releases.astral.sh`), lässt uv **Python 3.14** (passend zu `.python-version` des Repos)
   herunterladen und synchronisiert die Abhängigkeiten aus `uv.lock` mit

@@ -320,11 +320,11 @@ local:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst
 T
     cp "$HS/templates.txt" "$HS/available_templates.txt"
     sed -i 's|^local:vztmpl/|system          |' "$HS/available_templates.txt"
-    # Realer Host-Zustand: local (dir) hat 5,8 GiB frei, local-lvm (thin) nur 3,1 GiB
-    # → 4-GB-Disk passt nicht in den Thin-Pool, Installer muss auf 'local' ausweichen.
+    # Realer Host-Zustand: local (dir) hat 9,2 GiB frei, local-lvm (thin) 5,0 GiB (96,8 % voll)
+    # → Thin-Pool hat nicht 4 GB + 2 GB Puffer, Installer muss auf 'local' ausweichen.
     cat > "$HS/pvesm.txt" <<'P'
-local            dir      active     71126168        55412504         6113160            86.26
-local-lvm        lvmthin  active     165195776       161941419         3254356            98.03
+local            dir      active     71126168        57778816         9688600            81.23
+local-lvm        lvmthin  active     165195776       159909511         5286264            96.80
 P
 }
 
@@ -385,8 +385,8 @@ case_fresh_install() {
     reset_state
     run_installer --non-interactive
     assert_rc 0
-    assert_out "Kein Thin-Pool mit 4 GB freiem Platz (local-lvm (3 GB frei))"
-    assert_out "nutze stattdessen 'local (5 GB frei)'"
+    assert_out "Kein Thin-Pool mit 4 GB + 2 GB Puffer frei (local-lvm (5 GB frei))"
+    assert_out "nutze stattdessen 'local (9 GB frei)'"
     assert_out "Upstream-Release: ${LATEST}"
     assert_out "Template: debian-13-standard_13.6-1_amd64.tar.zst"
     assert_out "BeaverHabits ist bereit!"

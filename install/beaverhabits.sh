@@ -313,6 +313,9 @@ select_storage() {
     fi
 
     local need_kib=$(( CT_ROOTFS * 1024 * 1024 ))
+    # Thin-Pools brauchen Puffer: ein zu 97 % gefüllter Pool reißt beim Schreiben
+    # sonst Host-VMs mit. Deshalb Disk-Größe + 2 GiB Reserve verlangen.
+    local thin_need_kib=$(( need_kib + 2 * 1024 * 1024 ))
     local i n t a gb
     local thin_fit="" thin_fit_info="" other_fit="" other_fit_info=""
     local thin_any="" thin_any_info=""
@@ -324,7 +327,7 @@ select_storage() {
                 if [[ -z "$thin_any" ]]; then
                     thin_any="$n"; thin_any_info="${n} (${gb} GB frei)"
                 fi
-                if (( a >= need_kib )) && [[ -z "$thin_fit" ]]; then
+                if (( a >= thin_need_kib )) && [[ -z "$thin_fit" ]]; then
                     thin_fit="$n"; thin_fit_info="${n} (${gb} GB frei)"
                 fi
                 ;;
@@ -342,7 +345,7 @@ select_storage() {
     elif [[ -n "$other_fit" ]]; then
         CT_STORAGE="$other_fit"
         if [[ -n "$thin_any" ]]; then
-            warn "Kein Thin-Pool mit ${CT_ROOTFS} GB freiem Platz (${thin_any_info}) – nutze stattdessen '${other_fit_info}'. Mit --storage NAME überschreibbar."
+            warn "Kein Thin-Pool mit ${CT_ROOTFS} GB + 2 GB Puffer frei (${thin_any_info}) – nutze stattdessen '${other_fit_info}'. Mit --storage NAME überschreibbar."
         else
             warn "Kein Thin-Pool verfügbar – nutze '${other_fit_info}'. Prüfe den freien Platz!"
         fi
