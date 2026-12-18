@@ -14,8 +14,10 @@
 #  (gunicorn + uvicorn-Worker) unter eigenem Systemuser, KEIN Docker,
 #  kein root-Dienst. Secrets (JWT, Session, Reset) werden automatisch
 #  generiert und liegen in /etc/beaverhabits/beaverhabits.env (0600).
-#  Daten liegen unter /opt/beaverhabits/.user. Web-UI auf Port 8080;
-#  beim ersten Aufruf /register → Account anlegen.
+#  Daten liegen unter /opt/beaverhabits/.user. Dazu kommt die ModernUI
+#  (React/Vite-SPA, /opt/beaverhabits-modern) unter /modern/ – gleicher
+#  Account, gleiche Daten; die klassische UI bleibt unter / erreichbar.
+#  Web-UI auf Port 8080; beim ersten Aufruf /modern/ → Konto erstellen.
 #
 #  Installation (auf dem Proxmox-Host als root):
 #    bash -c "$(wget --no-cache --no-cookies --header="Cache-Control: no-cache" -qLO - https://raw.githubusercontent.com/HatchetMan111/BeaverHabitServer/main/install/beaverhabits.sh)"
@@ -32,7 +34,7 @@
 set -Eeuo pipefail
 
 # ── Defaults ────────────────────────────────────────────────────────────────
-INSTALLER_VERSION="1.0.0"   # wird in --status/-Logs ausgegeben – hilft bei Fehlersuche
+INSTALLER_VERSION="1.1.0"   # wird in --status/-Logs ausgegeben – hilft bei Fehlersuche
 APP_NAME="BeaverHabits"
 APP_SLUG="beaverhabits"
 APP_USER="beaverhabits"
@@ -40,6 +42,8 @@ APP_DIR="/opt/beaverhabits"          # Git-Checkout + Daten (.user/) im Containe
 STATE_DIR="/var/lib/beaverhabits"    # HOME des Dienstusers (uv-Python, Cache)
 ENV_DIR="/etc/beaverhabits"          # Konfigurationsordner (Secrets, 0700)
 ENV_FILE="/etc/beaverhabits/beaverhabits.env"
+MODERN_DIR="/opt/beaverhabits-modern" # ModernUI (Wrapper + gebaute React-Assets), außerhalb des Upstream-Checkouts
+MODERN_REPO_URL="https://github.com/HatchetMan111/BeaverHabitServer/archive/refs/heads/main.tar.gz"
 APP_PORT=8080                        # Upstream-Default (auch im healthcheck.py)
 UPSTREAM_OWNER="daya0576"
 UPSTREAM_REPO="beaverhabits"
@@ -504,7 +508,8 @@ Optionen (hinter dem schließenden Anführungszeichen anhängen, z. B. ... " --i
 
   Modus:  Install (Default) / --update / --uninstall / --status / --debug
 
-Nach der Installation: http://<CT-IP>:8080/register → ersten Account anlegen
+Nach der Installation: http://<CT-IP>:8080/modern/ (ModernUI) → Konto erstellen
+                       klassisch: http://<CT-IP>:8080/register
 EOF
 }
 
@@ -622,6 +627,8 @@ die(){ err "$1"; exit 1; }
 : "${APP_PORT:?APP_PORT fehlt (env)}"
 : "${ENV_DIR:?ENV_DIR fehlt (env)}"
 : "${ENV_FILE:?ENV_FILE fehlt (env)}"
+: "${MODERN_DIR:?MODERN_DIR fehlt (env)}"
+: "${MODERN_REPO_URL:?MODERN_REPO_URL fehlt (env)}"
 : "${UPSTREAM_REPO:?UPSTREAM_REPO fehlt (env)}"
 : "${UPSTREAM_REF:?UPSTREAM_REF fehlt (env)}"
 TZ_IN="${TZ_IN:-Europe/Berlin}"
@@ -772,6 +779,41 @@ ok "Python-Abhängigkeiten installiert und importierbar"
 # uv-Cache (~150 MB) leeren – spart Platz auf der kompakten Disk; Python bleibt in $STATE_DIR/.python
 rm -rf "$STATE_DIR/.cache/uv" 2>/dev/null || true
 
+echo ">>> ModernUI holen/deployen (${MODERN_REPO_URL}) ..."
+MODERN_READY=0
+modern_tmp="/tmp/beaver-modern.$$"
+rm -rf "$modern_tmp" && mkdir -p "$modern_tmp/extract"
+if curl -fsSL --retry 3 --max-time 90 "$MODERN_REPO_URL" -o "$modern_tmp/repo.tar.gz"; then
+    if tar -xzf "$modern_tmp/repo.tar.gz" -C "$modern_tmp/extract" --wildcards --strip-components=1 '*/modern/*' 2>/dev/null; then
+        if [[ -f "$modern_tmp/extract/modern/modern_app.py" && -f "$modern_tmp/extract/modern/static/index.html" && -d "$modern_tmp/extract/modern/static/assets" ]]; then
+            rm -rf "${MODERN_DIR}.new"
+            cp -a "$modern_tmp/extract/modern" "${MODERN_DIR}.new"
+            chown -R root:root "${MODERN_DIR}.new"
+            chmod -R u=rwX,go=rX "${MODERN_DIR}.new"
+            rm -rf "$MODERN_DIR"
+            mv "${MODERN_DIR}.new" "$MODERN_DIR"
+            MODERN_READY=1
+            ok "ModernUI installiert (${MODERN_DIR})"
+        else
+            warn "ModernUI-Tarball unvollständig (modern_app.py, static/index.html oder assets fehlen)."
+        fi
+    else
+        warn "ModernUI konnte nicht aus dem Repo-Tarball extrahiert werden."
+    fi
+else
+    warn "ModernUI-Repo-Tarball nicht ladbar (GitHub nicht erreichbar?)."
+fi
+rm -rf "$modern_tmp"
+if [[ "$MODERN_READY" != "1" && -f "$MODERN_DIR/modern_app.py" && -f "$MODERN_DIR/static/index.html" ]]; then
+    MODERN_READY=1
+    warn "ModernUI-Update fehlgeschlagen – vorhandene ModernUI-Version bleibt aktiv."
+fi
+if [[ "$MODERN_READY" == "1" ]]; then
+    ok "ModernUI aktiv unter /modern/ (Wrapper modern_app:app)"
+else
+    warn "Keine ModernUI verfügbar – klassische Oberfläche unter / bleibt aktiv."
+fi
+
 echo ">>> Konfiguration + Secrets vorbereiten (${ENV_FILE}) ..."
 mkdir -p "$ENV_DIR"
 chmod 700 "$ENV_DIR"
@@ -800,6 +842,13 @@ mkdir -p "$APP_DIR/.user" "$APP_DIR/.user/.nicegui" "$STATE_DIR"
 chown -R "$APP_USER:$APP_USER" "$APP_DIR" "$STATE_DIR"
 
 echo ">>> systemd-Unit '${SERVICE_NAME}' schreiben (Restart=always, Nicht-root) ..."
+if [[ "$MODERN_READY" == "1" ]]; then
+    APP_MODULE="modern_app:app"
+    MODERN_UNIT_ENV="Environment=PYTHONPATH=${MODERN_DIR}"
+else
+    APP_MODULE="beaverhabits.main:app"
+    MODERN_UNIT_ENV=""
+fi
 cat > /etc/systemd/system/${SERVICE_NAME}.service <<UNITEOF
 [Unit]
 Description=BeaverHabits – Self-hosted Habit Tracker
@@ -815,7 +864,8 @@ WorkingDirectory=${APP_DIR}
 Environment=HOME=${STATE_DIR}
 Environment=TZ=${TZ_IN}
 EnvironmentFile=${ENV_FILE}
-ExecStart=${APP_DIR}/.venv/bin/gunicorn beaverhabits.main:app --bind 0.0.0.0:${APP_PORT} -w 1 -k uvicorn_worker.UvicornWorker --no-control-socket --max-requests 100000 --max-requests-jitter 5000 --graceful-timeout 15 --log-level info
+${MODERN_UNIT_ENV}
+ExecStart=${APP_DIR}/.venv/bin/gunicorn ${APP_MODULE} --bind 0.0.0.0:${APP_PORT} -w 1 -k uvicorn_worker.UvicornWorker --no-control-socket --max-requests 100000 --max-requests-jitter 5000 --graceful-timeout 15 --log-level info
 Restart=always
 RestartSec=5
 TimeoutStopSec=30
@@ -852,6 +902,20 @@ if [[ "$http_ok" -ne 1 ]]; then
     die "BeaverHabits antwortet nicht (letzter HTTP-Code auf /health: ${http_code:-keiner}).\n  Debug: systemctl status ${SERVICE_NAME} && journalctl -u ${SERVICE_NAME} -n 100"
 fi
 ok "BeaverHabits antwortet (HTTP ${http_code} auf /health, Port ${APP_PORT})"
+
+if [[ "$MODERN_READY" == "1" ]]; then
+    modern_code="000"
+    for _ in 1 2 3 4 5; do
+        modern_code=$(curl -s -o /dev/null --max-time 5 -w '%{http_code}' "http://127.0.0.1:${APP_PORT}/modern/" || true)
+        [[ "$modern_code" == "200" ]] && break
+        sleep 1
+    done
+    if [[ "$modern_code" == "200" ]]; then
+        ok "ModernUI antwortet unter /modern/ (HTTP 200)"
+    else
+        warn "ModernUI antwortet nicht unter /modern/ (HTTP ${modern_code:-000}) – klassische UI läuft weiter."
+    fi
+fi
 
 echo ">>> Datenpfade und Rechte prüfen ..."
 [[ -d "$APP_DIR/.user" ]] || die "Datenverzeichnis ${APP_DIR}/.user fehlt."
@@ -899,6 +963,8 @@ run_inner_setup() {
         APP_PORT="$APP_PORT" \
         ENV_DIR="$ENV_DIR" \
         ENV_FILE="$ENV_FILE" \
+        MODERN_DIR="$MODERN_DIR" \
+        MODERN_REPO_URL="$MODERN_REPO_URL" \
         UPSTREAM_REPO="$UPSTREAM_REPO_URL" \
         UPSTREAM_REF="$UPSTREAM_REF" \
         UV_PIN="$UV_PIN" \
@@ -963,6 +1029,13 @@ verify_installation() {
         warn "Registrierungsseite /register antwortet unerwartet – bitte im Browser prüfen."
     fi
 
+    if pct exec "$ct_id" -- curl -s -o /dev/null --max-time 5 -w '%{http_code}' \
+           "http://127.0.0.1:${APP_PORT}/modern/" 2>/dev/null | grep -q '^200$'; then
+        ok "ModernUI antwortet im Container unter /modern/ (HTTP 200)"
+    else
+        warn "ModernUI unter /modern/ antwortet nicht – klassische Oberfläche funktioniert weiterhin."
+    fi
+
     if pct exec "$ct_id" -- test -f "${APP_DIR}/.user/habits.db" 2>/dev/null; then
         ok "SQLite-Datenbank vorhanden (${APP_DIR}/.user/habits.db)"
     else
@@ -1014,8 +1087,9 @@ print_summary() {
 
     echo ""
     echo -e "  ${GREEN}${BOLD}════════════════════════════════════════════════════════════${NC}"
-    echo -e "  ${GREEN}  🌐 Web-UI:    http://${ct_ip}:${APP_PORT}/register${NC}"
-    echo -e "  ${GREEN}  👤 Erster Account: auf /register anlegen (eigener Login)${NC}"
+    echo -e "  ${GREEN}  🌐 ModernUI:  http://${ct_ip}:${APP_PORT}/modern/${NC}"
+    echo -e "  ${GREEN}  🖥️  Klassisch: http://${ct_ip}:${APP_PORT}/${NC}"
+    echo -e "  ${GREEN}  👤 Konto:     im Browser unter /modern/ → „Konto erstellen“ (gilt für beide UIs)${NC}"
     echo -e "  ${GREEN}  🐚 Terminal:  pct enter ${CT_ID}${NC}"
     if [[ -n "$CT_PASSWORD" ]]; then
         echo -e "  ${GREEN}  🔑 Root-PW:   ${CT_PASSWORD}${NC}"
@@ -1027,9 +1101,9 @@ print_summary() {
     echo -e "  ${GREEN}${BOLD}════════════════════════════════════════════════════════════${NC}"
     echo ""
     echo -e "  ${CYAN}Erste Schritte:${NC}"
-    echo "  1. http://${ct_ip}:${APP_PORT}/register öffnen und den ersten Account anlegen"
+    echo "  1. http://${ct_ip}:${APP_PORT}/modern/ öffnen → Konto erstellen oder anmelden"
     echo "  2. Gewohnheiten anlegen und täglich abhaken (Grid, Streaks, Heatmap, Statistiken)"
-    echo "  3. Optional: Tags, Export/Import, API-Tokens (Seite /gui/tokens) oder iOS-App-Sync einrichten"
+    echo "  3. Optional: Tags, Notizen, Export/Import, API-Tokens (klassische UI: /gui/tokens)"
     echo ""
     echo -e "  ${CYAN}Nützliche Befehle (exakt kopierbar):${NC}"
     echo "  Status:    ${ONE_LINER} --status"
@@ -1281,12 +1355,20 @@ do_status() {
         warn "Web-UI:    antwortet im Container nicht (Port ${APP_PORT})"
     fi
 
+    if pct exec "$ct_id" -- curl -s -o /dev/null --max-time 3 -w '%{http_code}' \
+        "http://127.0.0.1:${APP_PORT}/modern/" 2>/dev/null | grep -q '^200$'; then
+        info "ModernUI:  aktiv unter /modern/ (HTTP 200)"
+    else
+        warn "ModernUI:  /modern/ antwortet nicht – klassische UI unter /"
+    fi
+
     local ip code=""
     ip=$(get_ct_ip "$ct_id")
     if [[ -n "$ip" ]]; then
         code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "http://${ip}:${APP_PORT}/health" || true)
         if [[ "$code" == "200" ]]; then
-            ok "URL:       http://${ip}:${APP_PORT}/register  (/health HTTP ${code})"
+            ok "ModernUI:  http://${ip}:${APP_PORT}/modern/"
+            ok "Klassisch: http://${ip}:${APP_PORT}/  (/health HTTP ${code})"
         else
             warn "URL:       HTTP-Code ${code:-unbekannt} von http://${ip}:${APP_PORT}/health"
         fi

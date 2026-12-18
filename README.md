@@ -9,6 +9,10 @@ Heatmaps, Tags/Filter, Statistiken, tägliche Notizen, Export/Import (JSON), API
 und optionale iOS-/iPadOS-App mit Sync. Die Web-UI ist eine FastAPI-/NiceGUI-App (Port 8080),
 die Daten liegen lokal im Container – keine Cloud, keine externen Dienste nötig.
 
+**Inklusive ModernUI:** einer modernen React/Vite-Oberfläche unter `/modern/`, die die klassische
+UI ergänzt (gleicher Account, gleiche Daten, gleiche API). Die klassische Oberfläche bleibt unter
+`/` jederzeit erreichbar.
+
 > Upstream-Lizenz: MIT (siehe [daya0576/beaverhabits](https://github.com/daya0576/beaverhabits)).
 > Dieses Repo enthält nur den Installer (MIT).
 
@@ -47,6 +51,12 @@ Das Script:
   Der uv-Cache wird danach geleert (spart Disk auf der kompakten 4-GB-Disk).
 - klont **BeaverHabits** aus dem offiziellen Repo (Standard: neuestes GitHub-Release,
   Fallback gepinnt `v0.11.1`; `--version REF` pinnt) nach `/opt/beaverhabits`.
+- lädt die **ModernUI** (React/Vite-Bundle + `modern_app.py`-Wrapper) aus diesem Repo
+  (`main`-Tarball) nach `/opt/beaverhabits-modern` – **außerhalb** des Upstream-Checkouts,
+  damit Updates sie nicht überschreiben. Gunicorn startet dann `modern_app:app`
+  (`PYTHONPATH=/opt/beaverhabits-modern`); der Wrapper importiert die unveränderte
+  Upstream-App und mountet das Frontend unter `/modern/`. Schlägt der Download fehl oder
+  fehlt das Frontend, läuft die klassische UI (`beaverhabits.main:app`) unter `/` weiter.
 - legt einen **Systemuser `beaverhabits`** (nologin) an; Dienst und Daten gehören nicht root.
 - erzeugt eine **Env-Datei** `/etc/beaverhabits/beaverhabits.env` (Modus `0600`) mit
   `ENV=production`, `HABITS_STORAGE=USER_DISK`, `NICEGUI_STORAGE_PATH` sowie **zufällig
@@ -54,18 +64,21 @@ Das Script:
   `RESET_PASSWORD_TOKEN_SECRET`). Die Datei bleibt bei `--update` unangetastet.
 - richtet **systemd** ein (`beaverhabits.service`, `User=beaverhabits`,
   `WorkingDirectory=/opt/beaverhabits`, `Restart=always`, `NoNewPrivileges=true`,
-  `ProtectSystem=full`): `gunicorn beaverhabits.main:app --bind 0.0.0.0:8080
-  -w 1 -k uvicorn_worker.UvicornWorker` – **kein Docker**, kein Dev-Server.
+  `ProtectSystem=full`): `gunicorn modern_app:app --bind 0.0.0.0:8080
+  -w 1 -k uvicorn_worker.UvicornWorker` (bzw. `beaverhabits.main:app` ohne ModernUI) –
+  **kein Docker**, kein Dev-Server.
   Secrets kommen aus der Env-Datei, `HOME=/var/lib/beaverhabits`, `TZ` = Host-Zeitzone
   (Fallback `Europe/Berlin`).
 - verifiziert: Service aktiv + enabled, `/health` antwortet im CT **und** vom Proxmox-Host
-  mit HTTP 200, `/register` liefert HTTP 200, `habits.db` vorhanden, Env-Datei `0600`,
-  `onboot=1`.
+  mit HTTP 200, `/register` liefert HTTP 200, `/modern/` liefert HTTP 200 (ModernUI),
+  `habits.db` vorhanden, Env-Datei `0600`, `onboot=1`.
 
-Am Ende bekommst du die URL:
+Am Ende bekommst du die URLs:
 
-- **Web-UI:** `http://<LXC-IP>:8080/register` → ersten Account anlegen (eigener Login)
+- **ModernUI (empfohlen):** `http://<LXC-IP>:8080/modern/` → Account erstellen / anmelden
+- **Klassische UI:** `http://<LXC-IP>:8080/` (gleicher Account, gleiche Daten)
 - **App-Verzeichnis:** `/opt/beaverhabits` (Git-Checkout)
+- **ModernUI:** `/opt/beaverhabits-modern` (`modern_app.py` + `static/`, root-owned, read-only)
 - **Daten:** `/opt/beaverhabits/.user`
   - `habits.db` (SQLite: Benutzer/Auth, Bilder, …)
   - `<email>.json` (Habit-Listen bei `HABITS_STORAGE=USER_DISK`)
@@ -110,16 +123,65 @@ Am Ende bekommst du die URL:
 
 ## Nach der Installation
 
-1. `http://<CT-IP>:8080/register` öffnen und den **ersten Account anlegen**.
+1. `http://<CT-IP>:8080/modern/` öffnen und den **ersten Account anlegen** („Konto erstellen“)
+   oder dich mit einem bestehenden BeaverHabits-Konto anmelden. Das Konto gilt für beide UIs.
    (Die Registrierung ist standardmäßig offen – deshalb gleich nach der Installation
    registrieren. Wer die Seite nur für sich nutzt, kann die Registrierung später in der
    Env-Datei einschränken, z. B. `MAX_USER_COUNT=1` oder
    `REQUIRE_ADMIN_FOR_REGISTRATION=true` mit `ADMIN_EMAIL=…`, danach
    `systemctl restart beaverhabits`.)
 2. Gewohnheiten anlegen und täglich abhaken – Grid, Streaks, Heatmap, Statistiken, Tags,
-   tägliche Notizen, Export/Import und API-Tokens (`/gui/tokens`).
+   tägliche Notizen, Export/Import und API-Tokens (`/gui/tokens` in der klassischen UI).
 3. Optional iOS-/iPadOS-App-Sync: siehe Upstream-Wiki
    ([iOS Native App](https://github.com/daya0576/beaverhabits/wiki/iOS-Native-App)).
+
+## ✨ ModernUI – die moderne Oberfläche
+
+Die ModernUI ist eine React/Vite-Single-Page-App, die vom selben FastAPI-Prozess unter
+`/modern/` ausgeliefert wird (Hash-Routen: `#/today`, `#/matrix`, `#/habits`, `#/stats`).
+Sie nutzt die bestehende Anmeldung (`/auth/login`, `/auth/register`) und die offizielle
+REST-API (`/api/v1` – gleiche Datenbank, gleiche JSON-/SQLite-Daten). Es gibt keine separate
+Anmeldung, keine zweite Datenbank und keine Änderung am Upstream-Checkout.
+
+**Was die UI kann:**
+
+- **Login & Registrierung:** eigenständige Anmeldeseite mit Passwort-Anzeige, Konto erstellen,
+  Fehlermeldungen und Link zur klassischen Oberfläche.
+- **Heute:** Tagesfortschritt als Ring, 7-Tage-Verlauf, Gewohnheitsliste mit großem
+  Abhak-Kreis, Serien-/Zeitfenster-Pills, Tags, Mini-Wochenanzeige und Notiz-Markierung.
+- **Verlauf:** Tages-Grid (7 / 14 / 30 Tage) mit antippbaren Tageszellen, Heute-Spalte,
+  Notiz-Punkt und Legende.
+- **Gewohnheiten:** anlegen, bearbeiten, sortieren (↑/↓), Favorit (★), Tags, tägliches Ziel
+  oder flexible Häufigkeit (z. B. 3× pro Woche, 2× alle 2 Wochen), archivieren,
+  reaktivieren, endgültig löschen (mit Bestätigung).
+- **Detail-Modal:** Serie, beste Serie, Gesamt, 30-Tage-Quote, 26-Wochen-Heatmap, Notiz für
+  heute und letzte Notizen.
+- **Statistik:** Kennzahlen (aktiv, gesamt, längste Serie, 30-Tage-Quote), 30-Tage-Balkenchart,
+  aggregierte Heatmap über 26 Wochen und Detailkarten je Gewohnheit.
+- **Design & Bedienung:** Heller/dunkler Modus (System + Umschalter), Inter Variable (lokal
+  gebündelt, offline-fähig), responsives Layout mit Sidebar (Desktop) und Bottom-Nav (Mobil),
+  Toasts, Tastatur-freundliche Modals.
+
+**Architektur:**
+
+```
+ui/                              # React/Vite-Quellcode (Node nur zum Bauen nötig)
+└── src/ …                       # App, Views, API-Client, Styles
+modern/
+├── modern_app.py                # Wrapper: importiert beaverhabits.main:app, mountet /modern
+└── static/                      # vorkompiliertes Bundle (index.html, assets/*.js|css|woff2)
+```
+
+Der Installer lädt `modern/` aus diesem Repo (`main`-Tarball) nach `/opt/beaverhabits-modern`
+und schreibt `PYTHONPATH=/opt/beaverhabits-modern` + `ExecStart=… gunicorn modern_app:app`.
+Ist die ModernUI nicht verfügbar, schreibt er die Unit wieder auf `beaverhabits.main:app`
+(klassische UI) – der Dienst bleibt in jedem Fall erreichbar.
+
+ModernUI bauen (nur nach Änderungen an `ui/`):
+
+```bash
+cd ui && npm ci && npm run build   # schreibt nach ../modern/static
+```
 
 ### Update (neuestes Release, Daten + Secrets bleiben erhalten)
 
@@ -128,7 +190,8 @@ bash -c "$(wget --no-cache --no-cookies --header="Cache-Control: no-cache" -qLO 
 ```
 
 Ablauf: Dienst stoppen → Upstream-Tag holen/auschecken → `uv sync --frozen --no-install-project
---no-dev` → systemd-Unit aktualisieren → starten → `/health` verifizieren.
+--no-dev` → ModernUI aktualisieren (`/opt/beaverhabits-modern`) → systemd-Unit aktualisieren
+→ starten → `/health` (+ `/modern/`) verifizieren.
 `/opt/beaverhabits/.user` und `/etc/beaverhabits/beaverhabits.env` bleiben unangetastet.
 Mit `--version REF` lässt sich ein Release/Branch/Commit pinnen.
 
@@ -187,25 +250,36 @@ der Speicherbedarf ist moderat, der Platzbedarf liegt nach der Installation grob
   verwendet (`--frozen`).
 - **Erster Start:** Die Web-UI braucht nach dem Start einige Sekunden, bis `/health`
   antwortet (NiceGUI/FastAPI-Import). Der Installer wartet bis zu 3 Minuten.
+- **ModernUI nicht erreichbar (404):** prüfen, ob `/opt/beaverhabits-modern/modern_app.py`
+  und `static/index.html` existieren und die Unit `PYTHONPATH=/opt/beaverhabits-modern` sowie
+  `gunicorn modern_app:app` nutzt (`pct exec <ID> -- systemctl cat beaverhabits`). Ein erneutes
+  `--update` installiert die ModernUI nach; die klassische UI unter `/` bleibt unabhängig davon
+  erreichbar. Der ModernUI-Download läuft über
+  `https://github.com/HatchetMan111/BeaverHabitServer/archive/refs/heads/main.tar.gz`.
 
 ## Tests (Mock-Harness)
 
 ```bash
-bash harness/run.sh       # 212 Assertions, mockt pct/qm/pvesm/pveam/curl/wget/openssl
+bash harness/run.sh       # 228 Assertions, mockt pct/qm/pvesm/pveam/curl/wget/openssl
 bash harness/run.sh -v    # bei Fehlern mit Logauszug
 ```
 
 Der Harness prüft den Host-Teil des Installers end-to-end gegen gemockte Proxmox-Werkzeuge
 (Storage-Auto-Wahl inkl. fast-vollem Thin-Pool, Template/Arch, ID-Konflikte, statische IP,
 Update, Status, Uninstall, Fehlerkette) und statisch das In-Container-Setup (`bash -n`,
-uv/Python-Sync, systemd-Unit, Secrets, Health-Check, Nicht-root-Service).
+uv/Python-Sync, ModernUI-Deploy inkl. Fallback, systemd-Unit, Secrets, Health-Check,
+Nicht-root-Service).
 
 ## Projektstruktur
 
 ```
 BeaverHabitServer/
 ├── install/beaverhabits.sh   # Host-Installer = Ziel des One-Liners
-├── harness/run.sh            # Mock-Harness (212 Assertions)
+├── harness/run.sh            # Mock-Harness (228 Assertions)
+├── ui/                       # ModernUI: React/Vite-Quellcode
+├── modern/                   # ModernUI: Wrapper + vorkompiliertes Bundle
+│   ├── modern_app.py
+│   └── static/
 ├── README.md
 └── LICENSE
 ```
