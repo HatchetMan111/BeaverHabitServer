@@ -90,6 +90,14 @@ html {
   -webkit-text-size-adjust: 100%;
 }
 
+/* Kein horizontales Verschieben/Rubber-Band der Seite (v. a. iOS Safari).
+   overflow-x: clip erzeugt keinen Scroll-Container → position: sticky bleibt intakt. */
+html,
+body {
+  overflow-x: clip;
+  overscroll-behavior-x: none;
+}
+
 body {
   margin: 0;
   font-family: var(--font);
@@ -133,6 +141,17 @@ select,
 textarea {
   font: inherit;
   color: inherit;
+}
+
+/* iOS Safari zoomt beim Fokussieren von Eingabefeldern < 16px automatisch hinein.
+   Der Zoom bleibt in der SPA erhalten → Seite lässt sich danach seitlich schieben. */
+@media (max-width: 1024px), (pointer: coarse) {
+  input,
+  select,
+  textarea,
+  .input {
+    font-size: 16px;
+  }
 }
 
 button {
@@ -1239,6 +1258,7 @@ button {
   overflow-x: auto;
   padding: 18px 18px 10px;
   -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
 }
 .matrix {
   display: grid;
@@ -1429,6 +1449,7 @@ button {
   gap: 6px;
   margin-bottom: 18px;
   border-bottom: 1px solid var(--line);
+  overscroll-behavior-x: contain;
 }
 .tab {
   display: inline-flex;
@@ -1644,6 +1665,7 @@ button {
 .heatmap-scroll {
   overflow-x: auto;
   padding-bottom: 4px;
+  overscroll-behavior-x: contain;
 }
 .heatmap-wrap {
   width: max-content;

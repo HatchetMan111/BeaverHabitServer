@@ -160,7 +160,10 @@ Anmeldung, keine zweite Datenbank und keine Änderung am Upstream-Checkout.
   aggregierte Heatmap über 26 Wochen und Detailkarten je Gewohnheit.
 - **Design & Bedienung:** Heller/dunkler Modus (System + Umschalter), Inter Variable (lokal
   gebündelt, offline-fähig), responsives Layout mit Sidebar (Desktop) und Bottom-Nav (Mobil),
-  Toasts, Tastatur-freundliche Modals.
+  Toasts, Tastatur-freundliche Modals. **Mobil gehärtet:** Eingabefelder 16 px auf Touch-Geräten
+  (verhindert iOS-Safari-Auto-Zoom), `html/body` mit `overflow-x: clip` + `overscroll-behavior-x: none`,
+  innere Scroller (Matrix/Heatmap/Tabs) mit `overscroll-behavior-x: contain` – die Seite lässt
+  sich mobil nicht seitlich verschieben.
 
 **Architektur:**
 
